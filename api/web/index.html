@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ReAct Agent</title>
+<style>
+:root{--bg:#f3f6f8;--panel:#fff;--ink:#14232e;--mute:#566875;--line:#d5dee4;--accent:#0b6e79;--on:#fff;
+  --act:#2563c9;--ok:#197a49;--err:#bd3038;--think:#9a6200;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1b23;--panel:#172731;--ink:#e6eef2;--mute:#9db0bc;--line:#2b404d;
+  --accent:#4cc3cf;--on:#06232a;--act:#7aa9f5;--ok:#62c992;--err:#f28a8f;--think:#e5b257}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Segoe UI",system-ui,sans-serif}
+main{max-width:980px;margin:auto;padding:32px 20px;display:grid;grid-template-columns:320px 1fr;gap:32px;align-items:start}
+h1{font-size:1.9rem;line-height:1.15;margin:0 0 8px}
+h2{font-size:1.05rem;margin:0 0 16px}
+p{margin:0 0 20px;color:var(--mute)}
+input,button{font:inherit;border-radius:8px;border:1px solid var(--line);padding:11px 13px;color:var(--ink);background:var(--panel)}
+input{width:100%}
+button{cursor:pointer}
+button:disabled{opacity:.55;cursor:wait}
+.run{width:100%;margin-top:8px;background:var(--accent);border-color:var(--accent);color:var(--on);font-weight:600}
+.examples{display:grid;gap:6px;margin-top:8px}
+.examples button{text-align:left}
+:focus-visible{outline:3px solid var(--act);outline-offset:2px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:24px;min-height:420px;min-width:0}
+ol{list-style:none;margin:0;padding:0}
+li{--c:var(--mute);position:relative;padding:0 0 20px 30px}
+li::before{content:"";position:absolute;left:0;top:5px;width:13px;height:13px;border-radius:50%;background:var(--c)}
+li:not(:last-child)::after{content:"";position:absolute;left:6px;top:22px;bottom:1px;width:1px;background:var(--line)}
+li strong{display:block;color:var(--c)}
+li span{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
+.action{--c:var(--act)}.observation,.final{--c:var(--ok)}.error,.failed{--c:var(--err)}.reflection,.recovery{--c:var(--think)}
+.final span,.failed span{font-size:1.1rem}
+@media (max-width:760px){main{grid-template-columns:1fr}section{min-height:0}}
+</style>
+</head>
+<body>
+<main>
+  <div>
+    <h1>ReAct agent with reflection</h1>
+    <p>Give it a sum or a post to fetch, then follow each step it takes. This demo uses fixed rules, not a language model.</p>
+    <form id="form">
+      <label for="q">Your task</label>
+      <input id="q" maxlength="200" placeholder="Calculate (2+3)*4" autocomplete="off" required>
+      <button class="run">Run task</button>
+    </form>
+    <p style="margin:20px 0 0">Try an example</p>
+    <div class="examples">
+      <button type="button">Calculate (2+3)*4</button>
+      <button type="button">Fetch post 1 from the API</button>
+      <button type="button">Calculate 1/0</button>
+      <button type="button">reflection test</button>
+    </div>
+  </div>
+  <section aria-live="polite">
+    <h2 id="status">Run a task to see the agent’s steps here.</h2>
+    <ol id="steps"></ol>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const kinds = {
+  "ACTION": ["action", "Action"],
+  "OBSERVATION": ["observation", "Observation"],
+  "OBSERVATION - ERROR": ["error", "Tool error"],
+  "DECISION ERROR": ["error", "Decision error"],
+  "REFLECTION": ["reflection", "Reflection"],
+  "RECOVERY": ["recovery", "Recovery"],
+  "FINAL": ["final", "Final answer"]
+};
+
+function addStep(kind, title, text) {
+  const li = document.createElement("li");
+  li.className = kind;
+  const head = document.createElement("strong"), body = document.createElement("span");
+  head.textContent = title;
+  body.textContent = text;
+  li.append(head, body);
+  $("steps").append(li);
+}
+
+async function run(task) {
+  const buttons = document.querySelectorAll("button");
+  buttons.forEach(b => b.disabled = true);
+  $("steps").replaceChildren();
+  $("status").textContent = "Running…";
+  try {
+    const res = await fetch("/api/index?q=" + encodeURIComponent(task));
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    for (const line of data.trace.split("\n")) {
+      const match = line.match(/^\[([A-Z -]+)\] (.*)$/);
+      if (!match || !kinds[match[1]]) continue;
+      let [kind, title] = kinds[match[1]];
+      if (kind === "final" && match[2].startsWith("I could not")) {
+        kind = "failed";
+        title = "Stopped without an answer";
+      }
+      addStep(kind, title, match[2]);
+    }
+    $("status").textContent = "Steps for “" + task + "”";
+  } catch (err) {
+    $("status").textContent = "The task didn’t run. Check your connection and try again.";
+  } finally {
+    buttons.forEach(b => b.disabled = false);
+  }
+}
+
+$("form").addEventListener("submit", e => { e.preventDefault(); run($("q").value.trim()); });
+document.querySelectorAll(".examples button").forEach(b =>
+  b.addEventListener("click", () => { $("q").value = b.textContent; run(b.textContent); }));
+</script>
+</body>
+</html>
